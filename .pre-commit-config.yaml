@@ -1,0 +1,72 @@
+# Local pre-commit hooks. See https://prek.j178.dev/installation/
+#
+#   prek install            # installs the pre-commit and pre-push hooks
+#   prek run --all-files    # run the pre-commit hooks against everything
+#   prek run --all-files --hook-stage pre-push
+#
+# Formatting (rustfmt, ktlint) runs on commit against the changed files
+# only; clippy and tests run on push.
+
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: fix-byte-order-marker
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        exclude: ^bindings/src/main/java/.*\.kt$
+      - id: end-of-file-fixer
+        exclude: ^bindings/src/main/java/.*\.kt$
+      - id: mixed-line-ending
+        exclude: ^bindings/src/main/java/.*\.kt$
+      - id: check-toml
+      - id: check-yaml
+      - id: check-xml
+      - id: detect-private-key
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.16.3
+    hooks:
+      # Without GH_TOKEN this skips the online audits that CI also runs.
+      - id: zizmor
+
+  - repo: local
+    hooks:
+      # CI: ktlint. Needs ktlint 1.8.0 on PATH; configured in .editorconfig.
+      - id: ktlint
+        name: ktlint format
+        entry: ktlint --format --relative
+        language: system
+        types: [kotlin]
+        exclude: ^bindings/src/main/java/.*\.kt$  # UniFFI-generated
+
+      # CI: `cargo fmt --all --check`, on the changed files only.
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --
+        language: system
+        types: [rust]
+
+      # CI: `cargo clippy -- -D warnings`
+      - id: clippy
+        name: cargo clippy
+        entry: cargo clippy -- -D warnings
+        language: system
+        types_or: [rust, toml]
+        pass_filenames: false
+        stages: [pre-push]
+
+      # CI: `cargo test`
+      - id: test
+        name: cargo test
+        entry: cargo test
+        language: system
+        types_or: [rust, toml]
+        pass_filenames: false
+        stages: [pre-push]
