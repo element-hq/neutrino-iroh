@@ -17,22 +17,22 @@ package io.element.neutrino
 // compile the Rust component. The easiest way to ensure this is to bundle the Kotlin
 // helpers directly inline like we're doing here.
 
-import com.sun.jna.Library
+import android.os.Build
+import androidx.annotation.RequiresApi
+import com.sun.jna.Callback
 import com.sun.jna.IntegerType
+import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
-import com.sun.jna.Callback
 import com.sun.jna.ptr.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
-import android.os.Build
-import androidx.annotation.RequiresApi
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -46,29 +46,41 @@ open class RustBuffer : Structure() {
     // Note: `capacity` and `len` are actually `ULong` values, but JVM only supports signed values.
     // When dealing with these fields, make sure to call `toULong()`.
     @JvmField var capacity: Long = 0
+
     @JvmField var len: Long = 0
+
     @JvmField var data: Pointer? = null
 
-    class ByValue: RustBuffer(), Structure.ByValue
-    class ByReference: RustBuffer(), Structure.ByReference
+    class ByValue :
+        RustBuffer(),
+        Structure.ByValue
 
-   internal fun setValue(other: RustBuffer) {
+    class ByReference :
+        RustBuffer(),
+        Structure.ByReference
+
+    internal fun setValue(other: RustBuffer) {
         capacity = other.capacity
         len = other.len
         data = other.data
     }
 
     companion object {
-        internal fun alloc(size: ULong = 0UL) = uniffiRustCall() { status ->
-            // Note: need to convert the size to a `Long` value to make this work with JVM.
-            UniffiLib.ffi_neutrino_rustbuffer_alloc(size.toLong(), status)
-        }.also {
-            if(it.data == null) {
-               throw RuntimeException("RustBuffer.alloc() returned null data pointer (size=${size})")
-           }
-        }
+        internal fun alloc(size: ULong = 0UL) =
+            uniffiRustCall { status ->
+                // Note: need to convert the size to a `Long` value to make this work with JVM.
+                UniffiLib.ffi_neutrino_rustbuffer_alloc(size.toLong(), status)
+            }.also {
+                if (it.data == null) {
+                    throw RuntimeException("RustBuffer.alloc() returned null data pointer (size=$size)")
+                }
+            }
 
-        internal fun create(capacity: ULong, len: ULong, data: Pointer?): RustBuffer.ByValue {
+        internal fun create(
+            capacity: ULong,
+            len: ULong,
+            data: Pointer?,
+        ): RustBuffer.ByValue {
             var buf = RustBuffer.ByValue()
             buf.capacity = capacity.toLong()
             buf.len = len.toLong()
@@ -76,9 +88,10 @@ open class RustBuffer : Structure() {
             return buf
         }
 
-        internal fun free(buf: RustBuffer.ByValue) = uniffiRustCall() { status ->
-            UniffiLib.ffi_neutrino_rustbuffer_free(buf, status)
-        }
+        internal fun free(buf: RustBuffer.ByValue) =
+            uniffiRustCall { status ->
+                UniffiLib.ffi_neutrino_rustbuffer_free(buf, status)
+            }
     }
 
     @Suppress("TooGenericExceptionThrown")
@@ -97,10 +110,14 @@ open class RustBuffer : Structure() {
 @Structure.FieldOrder("len", "data")
 internal open class ForeignBytes : Structure() {
     @JvmField var len: Int = 0
+
     @JvmField var data: Pointer? = null
 
-    class ByValue : ForeignBytes(), Structure.ByValue
+    class ByValue :
+        ForeignBytes(),
+        Structure.ByValue
 }
+
 /**
  * The FfiConverter interface handles converter types to and from the FFI
  *
@@ -130,7 +147,10 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun allocationSize(value: KotlinType): ULong
 
     // Write a Kotlin type to a `ByteBuffer`
-    fun write(value: KotlinType, buf: ByteBuffer)
+    fun write(
+        value: KotlinType,
+        buf: ByteBuffer,
+    )
 
     // Lower a value into a `RustBuffer`
     //
@@ -141,9 +161,10 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun lowerIntoRustBuffer(value: KotlinType): RustBuffer.ByValue {
         val rbuf = RustBuffer.alloc(allocationSize(value))
         try {
-            val bbuf = rbuf.data!!.getByteBuffer(0, rbuf.capacity).also {
-                it.order(ByteOrder.BIG_ENDIAN)
-            }
+            val bbuf =
+                rbuf.data!!.getByteBuffer(0, rbuf.capacity).also {
+                    it.order(ByteOrder.BIG_ENDIAN)
+                }
             write(value, bbuf)
             rbuf.writeField("len", bbuf.position().toLong())
             return rbuf
@@ -160,11 +181,11 @@ public interface FfiConverter<KotlinType, FfiType> {
     fun liftFromRustBuffer(rbuf: RustBuffer.ByValue): KotlinType {
         val byteBuf = rbuf.asByteBuffer()!!
         try {
-           val item = read(byteBuf)
-           if (byteBuf.hasRemaining()) {
-               throw RuntimeException("junk remaining in buffer after lifting, something is very wrong!!")
-           }
-           return item
+            val item = read(byteBuf)
+            if (byteBuf.hasRemaining()) {
+                throw RuntimeException("junk remaining in buffer after lifting, something is very wrong!!")
+            }
+            return item
         } finally {
             RustBuffer.free(rbuf)
         }
@@ -176,8 +197,9 @@ public interface FfiConverter<KotlinType, FfiType> {
  *
  * @suppress
  */
-public interface FfiConverterRustBuffer<KotlinType>: FfiConverter<KotlinType, RustBuffer.ByValue> {
+public interface FfiConverterRustBuffer<KotlinType> : FfiConverter<KotlinType, RustBuffer.ByValue> {
     override fun lift(value: RustBuffer.ByValue) = liftFromRustBuffer(value)
+
     override fun lower(value: KotlinType) = lowerIntoRustBuffer(value)
 }
 // A handful of classes and functions to support the generated data structures.
@@ -190,24 +212,24 @@ internal const val UNIFFI_CALL_UNEXPECTED_ERROR = 2.toByte()
 @Structure.FieldOrder("code", "error_buf")
 internal open class UniffiRustCallStatus : Structure() {
     @JvmField var code: Byte = 0
+
     @JvmField var error_buf: RustBuffer.ByValue = RustBuffer.ByValue()
 
-    class ByValue: UniffiRustCallStatus(), Structure.ByValue
+    class ByValue :
+        UniffiRustCallStatus(),
+        Structure.ByValue
 
-    fun isSuccess(): Boolean {
-        return code == UNIFFI_CALL_SUCCESS
-    }
+    fun isSuccess(): Boolean = code == UNIFFI_CALL_SUCCESS
 
-    fun isError(): Boolean {
-        return code == UNIFFI_CALL_ERROR
-    }
+    fun isError(): Boolean = code == UNIFFI_CALL_ERROR
 
-    fun isPanic(): Boolean {
-        return code == UNIFFI_CALL_UNEXPECTED_ERROR
-    }
+    fun isPanic(): Boolean = code == UNIFFI_CALL_UNEXPECTED_ERROR
 
     companion object {
-        fun create(code: Byte, errorBuf: RustBuffer.ByValue): UniffiRustCallStatus.ByValue {
+        fun create(
+            code: Byte,
+            errorBuf: RustBuffer.ByValue,
+        ): UniffiRustCallStatus.ByValue {
             val callStatus = UniffiRustCallStatus.ByValue()
             callStatus.code = code
             callStatus.error_buf = errorBuf
@@ -216,7 +238,9 @@ internal open class UniffiRustCallStatus : Structure() {
     }
 }
 
-class InternalException(message: String) : kotlin.Exception(message)
+class InternalException(
+    message: String,
+) : kotlin.Exception(message)
 
 /**
  * Each top-level error class has a companion object that can lift the error from the call status's rust buffer
@@ -224,7 +248,7 @@ class InternalException(message: String) : kotlin.Exception(message)
  * @suppress
  */
 interface UniffiRustCallStatusErrorHandler<E> {
-    fun lift(error_buf: RustBuffer.ByValue): E;
+    fun lift(error_buf: RustBuffer.ByValue): E
 }
 
 // Helpers for calling Rust
@@ -232,7 +256,10 @@ interface UniffiRustCallStatusErrorHandler<E> {
 // synchronize itself
 
 // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (UniffiRustCallStatus) -> U): U {
+private inline fun <U, E : kotlin.Exception> uniffiRustCallWithError(
+    errorHandler: UniffiRustCallStatusErrorHandler<E>,
+    callback: (UniffiRustCallStatus) -> U,
+): U {
     var status = UniffiRustCallStatus()
     val return_value = callback(status)
     uniffiCheckCallStatus(errorHandler, status)
@@ -240,7 +267,10 @@ private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler
 }
 
 // Check UniffiRustCallStatus and throw an error if the call wasn't successful
-private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus) {
+private fun <E : kotlin.Exception> uniffiCheckCallStatus(
+    errorHandler: UniffiRustCallStatusErrorHandler<E>,
+    status: UniffiRustCallStatus,
+) {
     if (status.isSuccess()) {
         return
     } else if (status.isError()) {
@@ -264,7 +294,7 @@ private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustC
  *
  * @suppress
  */
-object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<InternalException> {
+object UniffiNullRustCallStatusErrorHandler : UniffiRustCallStatusErrorHandler<InternalException> {
     override fun lift(error_buf: RustBuffer.ByValue): InternalException {
         RustBuffer.free(error_buf)
         return InternalException("Unexpected CALL_ERROR")
@@ -272,44 +302,54 @@ object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<In
 }
 
 // Call a rust function that returns a plain value
-private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U {
-    return uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
-}
+private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U =
+    uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 
-internal inline fun<T> uniffiTraitInterfaceCall(
+internal inline fun <T> uniffiTraitInterfaceCall(
     callStatus: UniffiRustCallStatus,
     makeCall: () -> T,
     writeReturn: (T) -> Unit,
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
-        val err = try { e.stackTraceToString() } catch(_: Throwable) { "" }
+    } catch (e: kotlin.Exception) {
+        val err =
+            try {
+                e.stackTraceToString()
+            } catch (_: Throwable) {
+                ""
+            }
         callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
         callStatus.error_buf = FfiConverterString.lower(err)
     }
 }
 
-internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
+internal inline fun <T, reified E : Throwable> uniffiTraitInterfaceCallWithError(
     callStatus: UniffiRustCallStatus,
     makeCall: () -> T,
     writeReturn: (T) -> Unit,
-    lowerError: (E) -> RustBuffer.ByValue
+    lowerError: (E) -> RustBuffer.ByValue,
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch (e: kotlin.Exception) {
         if (e is E) {
             callStatus.code = UNIFFI_CALL_ERROR
             callStatus.error_buf = lowerError(e)
         } else {
-            val err = try { e.stackTraceToString() } catch(_: Throwable) { "" }
+            val err =
+                try {
+                    e.stackTraceToString()
+                } catch (_: Throwable) {
+                    ""
+                }
             callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
             callStatus.error_buf = FfiConverterString.lower(err)
         }
     }
 }
-// Initial value and increment amount for handles. 
+
+// Initial value and increment amount for handles.
 // These ensure that Kotlin-generated handles always have the lowest bit set
 private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
 private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
@@ -317,10 +357,13 @@ private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
 // Map handles to objects
 //
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
-internal class UniffiHandleMap<T: Any> {
+internal class UniffiHandleMap<T : Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    // Start 
-    private val counter = java.util.concurrent.atomic.AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
+
+    // Start
+    private val counter =
+        java.util.concurrent.atomic
+            .AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
         get() = map.size
@@ -339,14 +382,10 @@ internal class UniffiHandleMap<T: Any> {
     }
 
     // Get an object from the handle map
-    fun get(handle: Long): T {
-        return map.get(handle) ?: throw InternalException("UniffiHandleMap.get: Invalid handle")
-    }
+    fun get(handle: Long): T = map.get(handle) ?: throw InternalException("UniffiHandleMap.get: Invalid handle")
 
     // Remove an entry from the handlemap and get the Kotlin object back
-    fun remove(handle: Long): T {
-        return map.remove(handle) ?: throw InternalException("UniffiHandleMap: Invalid handle")
-    }
+    fun remove(handle: Long): T = map.remove(handle) ?: throw InternalException("UniffiHandleMap: Invalid handle")
 }
 
 // Contains loading, initialization code,
@@ -362,18 +401,24 @@ private fun findLibraryName(componentName: String): String {
 
 // Define FFI callback types
 internal interface UniffiRustFutureContinuationCallback : com.sun.jna.Callback {
-    fun callback(`data`: Long,`pollResult`: Byte,)
+    fun callback(
+        `data`: Long,
+        `pollResult`: Byte,
+    )
 }
+
 internal interface UniffiForeignFutureDroppedCallback : com.sun.jna.Callback {
-    fun callback(`handle`: Long,)
+    fun callback(`handle`: Long)
 }
+
 internal interface UniffiCallbackInterfaceFree : com.sun.jna.Callback {
-    fun callback(`handle`: Long,)
+    fun callback(`handle`: Long)
 }
+
 internal interface UniffiCallbackInterfaceClone : com.sun.jna.Callback {
-    fun callback(`handle`: Long,)
-    : Long
+    fun callback(`handle`: Long): Long
 }
+
 @Structure.FieldOrder("handle", "free")
 internal open class UniffiForeignFutureDroppedCallbackStruct(
     @JvmField internal var `handle`: Long = 0.toLong(),
@@ -382,14 +427,15 @@ internal open class UniffiForeignFutureDroppedCallbackStruct(
     class UniffiByValue(
         `handle`: Long = 0.toLong(),
         `free`: UniffiForeignFutureDroppedCallback? = null,
-    ): UniffiForeignFutureDroppedCallbackStruct(`handle`,`free`,), Structure.ByValue
+    ) : UniffiForeignFutureDroppedCallbackStruct(`handle`, `free`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureDroppedCallbackStruct) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureDroppedCallbackStruct) {
         `handle` = other.`handle`
         `free` = other.`free`
     }
-
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultU8(
     @JvmField internal var `returnValue`: Byte = 0.toByte(),
@@ -398,17 +444,22 @@ internal open class UniffiForeignFutureResultU8(
     class UniffiByValue(
         `returnValue`: Byte = 0.toByte(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultU8(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU8(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultU8) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU8) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteU8 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultU8.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU8.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultI8(
     @JvmField internal var `returnValue`: Byte = 0.toByte(),
@@ -417,17 +468,22 @@ internal open class UniffiForeignFutureResultI8(
     class UniffiByValue(
         `returnValue`: Byte = 0.toByte(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultI8(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI8(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultI8) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI8) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteI8 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultI8.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI8.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultU16(
     @JvmField internal var `returnValue`: Short = 0.toShort(),
@@ -436,17 +492,22 @@ internal open class UniffiForeignFutureResultU16(
     class UniffiByValue(
         `returnValue`: Short = 0.toShort(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultU16(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU16(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultU16) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU16) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteU16 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultU16.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU16.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultI16(
     @JvmField internal var `returnValue`: Short = 0.toShort(),
@@ -455,17 +516,22 @@ internal open class UniffiForeignFutureResultI16(
     class UniffiByValue(
         `returnValue`: Short = 0.toShort(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultI16(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI16(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultI16) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI16) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteI16 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultI16.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI16.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultU32(
     @JvmField internal var `returnValue`: Int = 0,
@@ -474,17 +540,22 @@ internal open class UniffiForeignFutureResultU32(
     class UniffiByValue(
         `returnValue`: Int = 0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultU32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultU32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteU32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultU32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultI32(
     @JvmField internal var `returnValue`: Int = 0,
@@ -493,17 +564,22 @@ internal open class UniffiForeignFutureResultI32(
     class UniffiByValue(
         `returnValue`: Int = 0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultI32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultI32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteI32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultI32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultU64(
     @JvmField internal var `returnValue`: Long = 0.toLong(),
@@ -512,17 +588,22 @@ internal open class UniffiForeignFutureResultU64(
     class UniffiByValue(
         `returnValue`: Long = 0.toLong(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultU64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultU64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultU64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultU64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteU64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultU64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultU64.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultI64(
     @JvmField internal var `returnValue`: Long = 0.toLong(),
@@ -531,17 +612,22 @@ internal open class UniffiForeignFutureResultI64(
     class UniffiByValue(
         `returnValue`: Long = 0.toLong(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultI64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultI64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultI64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultI64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteI64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultI64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultI64.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultF32(
     @JvmField internal var `returnValue`: Float = 0.0f,
@@ -550,17 +636,22 @@ internal open class UniffiForeignFutureResultF32(
     class UniffiByValue(
         `returnValue`: Float = 0.0f,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultF32(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultF32(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultF32) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultF32) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteF32 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultF32.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultF32.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultF64(
     @JvmField internal var `returnValue`: Double = 0.0,
@@ -569,17 +660,22 @@ internal open class UniffiForeignFutureResultF64(
     class UniffiByValue(
         `returnValue`: Double = 0.0,
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultF64(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultF64(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultF64) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultF64) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteF64 : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultF64.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultF64.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("returnValue", "callStatus")
 internal open class UniffiForeignFutureResultRustBuffer(
     @JvmField internal var `returnValue`: RustBuffer.ByValue = RustBuffer.ByValue(),
@@ -588,36 +684,53 @@ internal open class UniffiForeignFutureResultRustBuffer(
     class UniffiByValue(
         `returnValue`: RustBuffer.ByValue = RustBuffer.ByValue(),
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultRustBuffer(`returnValue`,`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultRustBuffer(`returnValue`, `callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultRustBuffer) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultRustBuffer) {
         `returnValue` = other.`returnValue`
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteRustBuffer : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultRustBuffer.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultRustBuffer.UniffiByValue,
+    )
 }
+
 @Structure.FieldOrder("callStatus")
 internal open class UniffiForeignFutureResultVoid(
     @JvmField internal var `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
 ) : Structure() {
     class UniffiByValue(
         `callStatus`: UniffiRustCallStatus.ByValue = UniffiRustCallStatus.ByValue(),
-    ): UniffiForeignFutureResultVoid(`callStatus`,), Structure.ByValue
+    ) : UniffiForeignFutureResultVoid(`callStatus`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiForeignFutureResultVoid) {
+    internal fun uniffiSetValue(other: UniffiForeignFutureResultVoid) {
         `callStatus` = other.`callStatus`
     }
+}
 
-}
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
-    fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
+    fun callback(
+        `callbackData`: Long,
+        `result`: UniffiForeignFutureResultVoid.UniffiByValue,
+    )
 }
+
 internal interface UniffiCallbackInterfaceNotificationListenerMethod0 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(
+        `uniffiHandle`: Long,
+        `roomId`: RustBuffer.ByValue,
+        `eventId`: RustBuffer.ByValue,
+        `uniffiOutReturn`: Pointer,
+        uniffiCallStatus: UniffiRustCallStatus,
+    )
 }
+
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onNotifiableEvent")
 internal open class UniffiVTableCallbackInterfaceNotificationListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -628,14 +741,14 @@ internal open class UniffiVTableCallbackInterfaceNotificationListener(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `onNotifiableEvent`: UniffiCallbackInterfaceNotificationListenerMethod0? = null,
-    ): UniffiVTableCallbackInterfaceNotificationListener(`uniffiFree`,`uniffiClone`,`onNotifiableEvent`,), Structure.ByValue
+    ) : UniffiVTableCallbackInterfaceNotificationListener(`uniffiFree`, `uniffiClone`, `onNotifiableEvent`),
+        Structure.ByValue
 
-   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceNotificationListener) {
+    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceNotificationListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onNotifiableEvent` = other.`onNotifiableEvent`
     }
-
 }
 
 // A JNA Library to expose the extern-C FFI definitions.
@@ -659,189 +772,343 @@ internal object IntegrityCheckingUniffiLib {
         Native.register(IntegrityCheckingUniffiLib::class.java, findLibraryName(componentName = "neutrino"))
         uniffiCheckContractApiVersion(this)
     }
-    external fun uniffi_neutrino_checksum_func_start(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_command(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_discovered_peers(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_is_capturing(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_kick_backoff(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_last_error(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_server_name(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_set_notification_listener(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_shutdown(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_start_capture(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_neutrinohandle_stop_capture(
-    ): Short
-    external fun uniffi_neutrino_checksum_method_notificationlistener_on_notifiable_event(
-    ): Short
-    external fun ffi_neutrino_uniffi_contract_version(
-    ): Int
 
-        
+    external fun uniffi_neutrino_checksum_func_start(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_command(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_discovered_peers(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_is_capturing(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_kick_backoff(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_last_error(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_replace_profile_field(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_server_name(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_set_notification_listener(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_shutdown(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_start_capture(): Int
+
+    external fun uniffi_neutrino_checksum_method_neutrinohandle_stop_capture(): Int
+
+    external fun uniffi_neutrino_checksum_method_notificationlistener_on_notifiable_event(): Int
+
+    external fun ffi_neutrino_uniffi_contract_version(): Int
 }
 
 internal object UniffiLib {
-    
     // The Cleaner for the whole library
     internal val CLEANER: UniffiCleaner by lazy {
         UniffiCleaner.create()
     }
-    
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "neutrino"))
         uniffiCallbackInterfaceNotificationListener.register(this)
-        
     }
-    external fun uniffi_neutrino_fn_clone_neutrinohandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+
+    external fun uniffi_neutrino_fn_clone_neutrinohandle(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_neutrino_fn_free_neutrinohandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_command(`ptr`: Long,`command`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_discovered_peers(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_neutrino_fn_method_neutrinohandle_is_capturing(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    external fun uniffi_neutrino_fn_method_neutrinohandle_kick_backoff(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_last_error(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_neutrino_fn_method_neutrinohandle_server_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_neutrino_fn_method_neutrinohandle_set_notification_listener(`ptr`: Long,`listener`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_start_capture(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_method_neutrinohandle_stop_capture(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    external fun uniffi_neutrino_fn_clone_notificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_neutrino_fn_free_notificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_init_callback_vtable_notificationlistener(`vtable`: UniffiVTableCallbackInterfaceNotificationListener,
-    ): Unit
-    external fun uniffi_neutrino_fn_method_notificationlistener_on_notifiable_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_neutrino_fn_func_start(`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun ffi_neutrino_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun ffi_neutrino_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun ffi_neutrino_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun ffi_neutrino_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun ffi_neutrino_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_u8(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_u8(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    external fun ffi_neutrino_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_i8(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_i8(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Byte
-    external fun ffi_neutrino_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_u16(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_u16(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Short
-    external fun ffi_neutrino_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_i16(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_i16(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Short
-    external fun ffi_neutrino_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_u32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_u32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Int
-    external fun ffi_neutrino_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_i32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_i32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Int
-    external fun ffi_neutrino_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_u64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_u64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun ffi_neutrino_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_i64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_i64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun ffi_neutrino_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_f32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_f32(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Float
-    external fun ffi_neutrino_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_f64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_f64(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Double
-    external fun ffi_neutrino_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_rust_buffer(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_rust_buffer(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun ffi_neutrino_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_cancel_void(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_free_void(`handle`: Long,
-    ): Unit
-    external fun ffi_neutrino_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+
+    external fun uniffi_neutrino_fn_free_neutrinohandle(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
     ): Unit
 
-        
+    external fun uniffi_neutrino_fn_method_neutrinohandle_command(
+        `ptr`: Long,
+        `command`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_discovered_peers(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_is_capturing(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_kick_backoff(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_last_error(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_replace_profile_field(
+        `ptr`: Long,
+        `field`: RustBuffer.ByValue,
+        `values`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_server_name(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_set_notification_listener(
+        `ptr`: Long,
+        `listener`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_shutdown(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_start_capture(
+        `ptr`: Long,
+        `path`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_neutrinohandle_stop_capture(
+        `ptr`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+
+    external fun uniffi_neutrino_fn_clone_notificationlistener(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun uniffi_neutrino_fn_free_notificationlistener(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_init_callback_vtable_notificationlistener(
+        `vtable`: UniffiVTableCallbackInterfaceNotificationListener,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_method_notificationlistener_on_notifiable_event(
+        `ptr`: Long,
+        `roomId`: RustBuffer.ByValue,
+        `eventId`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun uniffi_neutrino_fn_func_start(
+        `config`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun ffi_neutrino_rustbuffer_alloc(
+        `size`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_neutrino_rustbuffer_from_bytes(
+        `bytes`: ForeignBytes.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_neutrino_rustbuffer_free(
+        `buf`: RustBuffer.ByValue,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+
+    external fun ffi_neutrino_rustbuffer_reserve(
+        `buf`: RustBuffer.ByValue,
+        `additional`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_neutrino_rust_future_poll_u8(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_u8(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_u8(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_u8(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_neutrino_rust_future_poll_i8(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_i8(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_i8(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_i8(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+
+    external fun ffi_neutrino_rust_future_poll_u16(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_u16(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_u16(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_u16(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_neutrino_rust_future_poll_i16(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_i16(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_i16(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_i16(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Short
+
+    external fun ffi_neutrino_rust_future_poll_u32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_u32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_u32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_u32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_neutrino_rust_future_poll_i32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_i32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_i32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_i32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+
+    external fun ffi_neutrino_rust_future_poll_u64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_u64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_u64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_u64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun ffi_neutrino_rust_future_poll_i64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_i64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_i64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_i64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+
+    external fun ffi_neutrino_rust_future_poll_f32(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_f32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_f32(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_f32(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Float
+
+    external fun ffi_neutrino_rust_future_poll_f64(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_f64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_f64(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_f64(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Double
+
+    external fun ffi_neutrino_rust_future_poll_rust_buffer(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_rust_buffer(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_rust_buffer(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_rust_buffer(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+
+    external fun ffi_neutrino_rust_future_poll_void(
+        `handle`: Long,
+        `callback`: UniffiRustFutureContinuationCallback,
+        `callbackData`: Long,
+    ): Unit
+
+    external fun ffi_neutrino_rust_future_cancel_void(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_free_void(`handle`: Long): Unit
+
+    external fun ffi_neutrino_rust_future_complete_void(
+        `handle`: Long,
+        uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -868,7 +1135,6 @@ public fun uniffiEnsureInitialized() {
 
 // Public interface members begin here.
 
-
 // Interface implemented by anything that can contain an object reference.
 //
 // Such types expose a `destroy()` method that must be called to cleanly
@@ -879,11 +1145,15 @@ public fun uniffiEnsureInitialized() {
 // helper method to execute a block and destroy the object at the end.
 interface Disposable {
     fun destroy()
+
     companion object {
         fun destroy(vararg args: Any?) {
             for (arg in args) {
                 when (arg) {
-                    is Disposable -> arg.destroy()
+                    is Disposable -> {
+                        arg.destroy()
+                    }
+
                     is ArrayList<*> -> {
                         for (idx in arg.indices) {
                             val element = arg[idx]
@@ -892,6 +1162,7 @@ interface Disposable {
                             }
                         }
                     }
+
                     is Map<*, *> -> {
                         for (element in arg.values) {
                             if (element is Disposable) {
@@ -899,6 +1170,7 @@ interface Disposable {
                             }
                         }
                     }
+
                     is Iterable<*> -> {
                         for (element in arg) {
                             if (element is Disposable) {
@@ -927,7 +1199,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
  * Placeholder object used to signal that we're constructing an interface with a FFI handle.
  *
  * This is the first argument for interface constructors that input a raw handle. It exists is that
@@ -938,14 +1210,16 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * */
 object UniffiWithHandle
 
-/** 
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
  * */
-object NoHandle// Magic number for the Rust proxy to call using the same mechanism as every other method,
+object NoHandle // Magic number for the Rust proxy to call using the same mechanism as every other method,
+
 // to free the callback once it's dropped by Rust.
 internal const val IDX_CALLBACK_FREE = 0
+
 // Callback return codes
 internal const val UNIFFI_CALLBACK_SUCCESS = 0
 internal const val UNIFFI_CALLBACK_ERROR = 1
@@ -954,16 +1228,14 @@ internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
 /**
  * @suppress
  */
-public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+public abstract class FfiConverterCallbackInterface<CallbackInterface : Any> : FfiConverter<CallbackInterface, Long> {
     internal val handleMap = UniffiHandleMap<CallbackInterface>()
 
     internal fun drop(handle: Long) {
         handleMap.remove(handle)
     }
 
-    override fun lift(value: Long): CallbackInterface {
-        return handleMap.get(value)
-    }
+    override fun lift(value: Long): CallbackInterface = handleMap.get(value)
 
     override fun read(buf: ByteBuffer) = lift(buf.getLong())
 
@@ -971,10 +1243,14 @@ public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: Ffi
 
     override fun allocationSize(value: CallbackInterface) = 8UL
 
-    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+    override fun write(
+        value: CallbackInterface,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(lower(value))
     }
 }
+
 /**
  * The cleaner interface for Object finalization code to run.
  * This is the entry point to any implementation that we're using.
@@ -990,17 +1266,24 @@ interface UniffiCleaner {
         fun clean()
     }
 
-    fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable
+    fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable
 
     companion object
 }
 
 // The fallback Jna cleaner, which is available for both Android, and the JVM.
 private class UniffiJnaCleaner : UniffiCleaner {
-    private val cleaner = com.sun.jna.internal.Cleaner.getCleaner()
+    private val cleaner =
+        com.sun.jna.internal.Cleaner
+            .getCleaner()
 
-    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
-        UniffiJnaCleanable(cleaner.register(value, cleanUpTask))
+    override fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable = UniffiJnaCleanable(cleaner.register(value, cleanUpTask))
 }
 
 private class UniffiJnaCleanable(
@@ -1009,12 +1292,10 @@ private class UniffiJnaCleanable(
     override fun clean() = cleanable.clean()
 }
 
-
 // We decide at uniffi binding generation time whether we were
 // using Android or not.
 // There are further runtime checks to chose the correct implementation
 // of the cleaner.
-
 
 private fun UniffiCleaner.Companion.create(): UniffiCleaner =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -1029,8 +1310,10 @@ private fun UniffiCleaner.Companion.create(): UniffiCleaner =
 private class AndroidSystemCleaner : UniffiCleaner {
     val cleaner = android.system.SystemCleaner.cleaner()
 
-    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
-        AndroidSystemCleanable(cleaner.register(value, cleanUpTask))
+    override fun register(
+        value: Any,
+        cleanUpTask: Runnable,
+    ): UniffiCleaner.Cleanable = AndroidSystemCleanable(cleaner.register(value, cleanUpTask))
 }
 
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -1043,22 +1326,21 @@ private class AndroidSystemCleanable(
 /**
  * @suppress
  */
-public object FfiConverterUShort: FfiConverter<UShort, Short> {
-    override fun lift(value: Short): UShort {
-        return value.toUShort()
-    }
+public object FfiConverterUShort : FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort = value.toUShort()
 
-    override fun read(buf: ByteBuffer): UShort {
-        return lift(buf.getShort())
-    }
+    fun lift(value: Int): UShort = value.toUShort()
 
-    override fun lower(value: UShort): Short {
-        return value.toShort()
-    }
+    override fun read(buf: ByteBuffer): UShort = lift(buf.getShort())
+
+    override fun lower(value: UShort): Short = value.toShort()
 
     override fun allocationSize(value: UShort) = 2UL
 
-    override fun write(value: UShort, buf: ByteBuffer) {
+    override fun write(
+        value: UShort,
+        buf: ByteBuffer,
+    ) {
         buf.putShort(value.toShort())
     }
 }
@@ -1066,22 +1348,19 @@ public object FfiConverterUShort: FfiConverter<UShort, Short> {
 /**
  * @suppress
  */
-public object FfiConverterUInt: FfiConverter<UInt, Int> {
-    override fun lift(value: Int): UInt {
-        return value.toUInt()
-    }
+public object FfiConverterUInt : FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt = value.toUInt()
 
-    override fun read(buf: ByteBuffer): UInt {
-        return lift(buf.getInt())
-    }
+    override fun read(buf: ByteBuffer): UInt = lift(buf.getInt())
 
-    override fun lower(value: UInt): Int {
-        return value.toInt()
-    }
+    override fun lower(value: UInt): Int = value.toInt()
 
     override fun allocationSize(value: UInt) = 4UL
 
-    override fun write(value: UInt, buf: ByteBuffer) {
+    override fun write(
+        value: UInt,
+        buf: ByteBuffer,
+    ) {
         buf.putInt(value.toInt())
     }
 }
@@ -1089,22 +1368,19 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
-public object FfiConverterULong: FfiConverter<ULong, Long> {
-    override fun lift(value: Long): ULong {
-        return value.toULong()
-    }
+public object FfiConverterULong : FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong = value.toULong()
 
-    override fun read(buf: ByteBuffer): ULong {
-        return lift(buf.getLong())
-    }
+    override fun read(buf: ByteBuffer): ULong = lift(buf.getLong())
 
-    override fun lower(value: ULong): Long {
-        return value.toLong()
-    }
+    override fun lower(value: ULong): Long = value.toLong()
 
     override fun allocationSize(value: ULong) = 8UL
 
-    override fun write(value: ULong, buf: ByteBuffer) {
+    override fun write(
+        value: ULong,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(value.toLong())
     }
 }
@@ -1112,22 +1388,19 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 /**
  * @suppress
  */
-public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
-    override fun lift(value: Byte): Boolean {
-        return value.toInt() != 0
-    }
+public object FfiConverterBoolean : FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean = value.toInt() != 0
 
-    override fun read(buf: ByteBuffer): Boolean {
-        return lift(buf.get())
-    }
+    override fun read(buf: ByteBuffer): Boolean = lift(buf.get())
 
-    override fun lower(value: Boolean): Byte {
-        return if (value) 1.toByte() else 0.toByte()
-    }
+    override fun lower(value: Boolean): Byte = if (value) 1.toByte() else 0.toByte()
 
     override fun allocationSize(value: Boolean) = 1UL
 
-    override fun write(value: Boolean, buf: ByteBuffer) {
+    override fun write(
+        value: Boolean,
+        buf: ByteBuffer,
+    ) {
         buf.put(lower(value))
     }
 }
@@ -1135,7 +1408,7 @@ public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
 /**
  * @suppress
  */
-public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
+public object FfiConverterString : FfiConverter<String, RustBuffer.ByValue> {
     // Note: we don't inherit from FfiConverterRustBuffer, because we use a
     // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
     // store our length and avoid writing it out to the buffer.
@@ -1182,13 +1455,15 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         return sizeForLength + sizeForString
     }
 
-    override fun write(value: String, buf: ByteBuffer) {
+    override fun write(
+        value: String,
+        buf: ByteBuffer,
+    ) {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
     }
 }
-
 
 // This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
@@ -1284,9 +1559,7 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 // [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
 //
 
-
 public interface NeutrinoHandleInterface {
-    
     /**
      * Push a control command to the running server. Fire-and-forget: returns
      * immediately and never blocks — the channel is unbounded, so the sync
@@ -1297,7 +1570,7 @@ public interface NeutrinoHandleInterface {
      * no-op.
      */
     fun `command`(`command`: Command)
-    
+
     /**
      * A single-shot snapshot of every peer discovered over the BLE mesh, sorted
      * by `(display_name, server_name)`. Not live — the host re-calls to refresh.
@@ -1306,19 +1579,19 @@ public interface NeutrinoHandleInterface {
      * the first scan has landed any peers.
      */
     fun `discoveredPeers`(): List<DiscoveredPeer>
-    
+
     /**
      * Whether a capture is currently running — drives the Settings toggle state.
      */
     fun `isCapturing`(): kotlin.Boolean
-    
+
     /**
      * Reset outbound retry backoff and retry now. Convenience for
      * `command(Command::KickBackoff)`; the host calls this when device
      * connectivity is restored so backed-off destinations reconnect promptly.
      */
     fun `kickBackoff`()
-    
+
     /**
      * The fatal error the server exited with, or `None` while it is starting or
      * running normally. The host polls this alongside `server_name()`: a
@@ -1329,7 +1602,17 @@ public interface NeutrinoHandleInterface {
      * failure.
      */
     fun `lastError`(): kotlin.String?
-    
+
+    /**
+     * Replace one profile field for every user; `values` maps user ids to
+     * JSON-encoded values. Convenience for
+     * `command(Command::ReplaceProfileField { .. })`.
+     */
+    fun `replaceProfileField`(
+        `field`: kotlin.String,
+        `values`: Map<kotlin.String, kotlin.String>,
+    )
+
     /**
      * The server's resolved federation name — its derived node id, or `None`
      * until the server has booted and resolved its identity (so the host can
@@ -1339,49 +1622,49 @@ public interface NeutrinoHandleInterface {
      * (`@localpart:server_name`).
      */
     fun `serverName`(): kotlin.String?
-    
+
     /**
      * Who hears about events that may deserve a notification; `None` stops
      * it. Events persisted while no listener is set are never reported.
      */
     fun `setNotificationListener`(`listener`: NotificationListener?)
-    
+
     /**
      * Gracefully stop the server. Convenience for `command(Command::Shutdown)`;
      * preserves the pre-existing FFI method so existing Android callers keep
      * working unchanged.
      */
     fun `shutdown`()
-    
+
     /**
      * Start mirroring every federation HTTP request/response into a
      * Wireshark-readable pcap at `path` (an absolute path in host-owned
      * storage, e.g. app-specific external storage so it is `adb pull`-able).
-     * The capture is HTTP/JSON — what a `tcpdump -i lo` on a desktop would
-     * have shown of the two loopback legs, which Android cannot capture
-     * itself. Errors if the file can't be opened. Calling it while already
+     * The capture is HTTP/JSON, synthesised at lb's edges (see
+     * `neutrino_lb::capture`). Errors if the file can't be opened. Calling it while already
      * capturing rotates to the new file. A non-blocking control call, safe
      * from the FFI/JNI thread.
      */
     fun `startCapture`(`path`: kotlin.String)
-    
+
     /**
      * Stop capturing and flush + close the file before returning, so it is
      * immediately ready to `adb pull`. Returns whether a capture was running.
      * Idempotent.
      */
     fun `stopCapture`(): kotlin.Boolean
-    
+
     companion object
 }
 
-open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
-{
-
-    @Suppress("UNUSED_PARAMETER")
+open class NeutrinoHandle :
+    Disposable,
+    AutoCloseable,
+    NeutrinoHandleInterface {
     /**
      * @suppress
      */
+    @Suppress("UNUSED_PARAMETER")
     constructor(withHandle: UniffiWithHandle, handle: Long) {
         this.handle = handle
         this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
@@ -1433,7 +1716,7 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
             if (c == Long.MAX_VALUE) {
                 throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
             }
-        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        } while (!this.callCounter.compareAndSet(c, c + 1L))
         // Now we can safely do the method call without the handle being freed concurrently.
         try {
             return block(this.uniffiCloneHandle())
@@ -1447,11 +1730,13 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
 
     // Use a static inner class instead of a closure so as not to accidentally
     // capture `this` as part of the cleanable's action.
-    private class UniffiCleanAction(private val handle: Long) : Runnable {
+    private class UniffiCleanAction(
+        private val handle: Long,
+    ) : Runnable {
         override fun run() {
             if (handle == 0.toLong()) {
                 // Fake object created with `NoHandle`, don't try to free.
-                return;
+                return
             }
             uniffiRustCall { status ->
                 UniffiLib.uniffi_neutrino_fn_free_neutrinohandle(handle, status)
@@ -1464,14 +1749,13 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
      */
     fun uniffiCloneHandle(): Long {
         if (handle == 0.toLong()) {
-            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+            throw InternalException("uniffiCloneHandle() called on NoHandle object")
         }
-        return uniffiRustCall() { status ->
+        return uniffiRustCall { status ->
             UniffiLib.uniffi_neutrino_fn_clone_neutrinohandle(handle, status)
         }
     }
 
-    
     /**
      * Push a control command to the running server. Fire-and-forget: returns
      * immediately and never blocks — the channel is unbounded, so the sync
@@ -1480,72 +1764,67 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
      * `async fn` across the boundary or a backpressure-drop policy). A send
      * after the server has already stopped (receiver dropped) is a silent
      * no-op.
-     */override fun `command`(`command`: Command)
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_command(
-        it,
-        FfiConverterTypeCommand.lower(`command`),_status)
-}
-    }
-    
-    
+     */
+    override fun `command`(`command`: Command) =
+        callWithHandle {
+            uniffiRustCall { _status ->
+                UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_command(
+                    it,
+                    FfiConverterTypeCommand.lower(`command`),
+                    _status,
+                )
+            }
+        }
 
-    
     /**
      * A single-shot snapshot of every peer discovered over the BLE mesh, sorted
      * by `(display_name, server_name)`. Not live — the host re-calls to refresh.
      * A non-blocking in-memory read (like `server_name`), so it is safe to call
      * from the FFI/JNI thread. Empty on a build without BLE discovery, or before
      * the first scan has landed any peers.
-     */override fun `discoveredPeers`(): List<DiscoveredPeer> {
-            return FfiConverterSequenceTypeDiscoveredPeer.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_discovered_peers(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
+     */
+    override fun `discoveredPeers`(): List<DiscoveredPeer> =
+        FfiConverterSequenceTypeDiscoveredPeer.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_discovered_peers(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
-    
     /**
      * Whether a capture is currently running — drives the Settings toggle state.
-     */override fun `isCapturing`(): kotlin.Boolean {
-            return FfiConverterBoolean.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_is_capturing(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
+     */
+    override fun `isCapturing`(): kotlin.Boolean =
+        FfiConverterBoolean.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_is_capturing(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
-    
     /**
      * Reset outbound retry backoff and retry now. Convenience for
      * `command(Command::KickBackoff)`; the host calls this when device
      * connectivity is restored so backed-off destinations reconnect promptly.
-     */override fun `kickBackoff`()
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_kick_backoff(
-        it,
-        _status)
-}
-    }
-    
-    
+     */
+    override fun `kickBackoff`() =
+        callWithHandle {
+            uniffiRustCall { _status ->
+                UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_kick_backoff(
+                    it,
+                    _status,
+                )
+            }
+        }
 
-    
     /**
      * The fatal error the server exited with, or `None` while it is starting or
      * running normally. The host polls this alongside `server_name()`: a
@@ -1554,20 +1833,38 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
      * (like `server_name`), safe to call from the FFI/JNI thread. Covers
      * startup failures such as an identity mismatch, bad config or a bind
      * failure.
-     */override fun `lastError`(): kotlin.String? {
-            return FfiConverterOptionalString.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_last_error(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
+     */
+    override fun `lastError`(): kotlin.String? =
+        FfiConverterOptionalString.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_last_error(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
-    
+    /**
+     * Replace one profile field for every user; `values` maps user ids to
+     * JSON-encoded values. Convenience for
+     * `command(Command::ReplaceProfileField { .. })`.
+     */
+    override fun `replaceProfileField`(
+        `field`: kotlin.String,
+        `values`: Map<kotlin.String, kotlin.String>,
+    ) = callWithHandle {
+        uniffiRustCall { _status ->
+            UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_replace_profile_field(
+                it,
+                FfiConverterString.lower(`field`),
+                FfiConverterMapStringString.lower(`values`),
+                _status,
+            )
+        }
+    }
+
     /**
      * The server's resolved federation name — its derived node id, or `None`
      * until the server has booted and resolved its identity (so the host can
@@ -1575,131 +1872,112 @@ open class NeutrinoHandle: Disposable, AutoCloseable, NeutrinoHandleInterface
      * string). Since the embedded server takes no configured name, this is
      * how the host learns the name to build user ids
      * (`@localpart:server_name`).
-     */override fun `serverName`(): kotlin.String? {
-            return FfiConverterOptionalString.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_server_name(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
+     */
+    override fun `serverName`(): kotlin.String? =
+        FfiConverterOptionalString.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_server_name(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
-    
     /**
      * Who hears about events that may deserve a notification; `None` stops
      * it. Events persisted while no listener is set are never reported.
-     */override fun `setNotificationListener`(`listener`: NotificationListener?)
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_set_notification_listener(
-        it,
-        FfiConverterOptionalTypeNotificationListener.lower(`listener`),_status)
-}
-    }
-    
-    
+     */
+    override fun `setNotificationListener`(`listener`: NotificationListener?) =
+        callWithHandle {
+            uniffiRustCall { _status ->
+                UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_set_notification_listener(
+                    it,
+                    FfiConverterOptionalTypeNotificationListener.lower(`listener`),
+                    _status,
+                )
+            }
+        }
 
-    
     /**
      * Gracefully stop the server. Convenience for `command(Command::Shutdown)`;
      * preserves the pre-existing FFI method so existing Android callers keep
      * working unchanged.
-     */override fun `shutdown`()
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_shutdown(
-        it,
-        _status)
-}
-    }
-    
-    
+     */
+    override fun `shutdown`() =
+        callWithHandle {
+            uniffiRustCall { _status ->
+                UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_shutdown(
+                    it,
+                    _status,
+                )
+            }
+        }
 
-    
     /**
      * Start mirroring every federation HTTP request/response into a
      * Wireshark-readable pcap at `path` (an absolute path in host-owned
      * storage, e.g. app-specific external storage so it is `adb pull`-able).
-     * The capture is HTTP/JSON — what a `tcpdump -i lo` on a desktop would
-     * have shown of the two loopback legs, which Android cannot capture
-     * itself. Errors if the file can't be opened. Calling it while already
+     * The capture is HTTP/JSON, synthesised at lb's edges (see
+     * `neutrino_lb::capture`). Errors if the file can't be opened. Calling it while already
      * capturing rotates to the new file. A non-blocking control call, safe
      * from the FFI/JNI thread.
      */
-    @Throws(CaptureException::class)override fun `startCapture`(`path`: kotlin.String)
-        = 
-    callWithHandle {
-    uniffiRustCallWithError(CaptureException) { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_start_capture(
-        it,
-        FfiConverterString.lower(`path`),_status)
-}
-    }
-    
-    
+    @Throws(CaptureException::class)
+    override fun `startCapture`(`path`: kotlin.String) =
+        callWithHandle {
+            uniffiRustCallWithError(CaptureException) { _status ->
+                UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_start_capture(
+                    it,
+                    FfiConverterString.lower(`path`),
+                    _status,
+                )
+            }
+        }
 
-    
     /**
      * Stop capturing and flush + close the file before returning, so it is
      * immediately ready to `adb pull`. Returns whether a capture was running.
      * Idempotent.
-     */override fun `stopCapture`(): kotlin.Boolean {
-            return FfiConverterBoolean.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_stop_capture(
-        it,
-        _status)
-}
-    }
-    )
-    }
-    
+     */
+    override fun `stopCapture`(): kotlin.Boolean =
+        FfiConverterBoolean.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_neutrino_fn_method_neutrinohandle_stop_capture(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
-    
-
-    
-
-
-    
-    
     /**
      * @suppress
      */
     companion object
-    
 }
-
 
 /**
  * @suppress
  */
-public object FfiConverterTypeNeutrinoHandle: FfiConverter<NeutrinoHandle, Long> {
-    override fun lower(value: NeutrinoHandle): Long {
-        return value.uniffiCloneHandle()
-    }
+public object FfiConverterTypeNeutrinoHandle : FfiConverter<NeutrinoHandle, Long> {
+    override fun lower(value: NeutrinoHandle): Long = value.uniffiCloneHandle()
 
-    override fun lift(value: Long): NeutrinoHandle {
-        return NeutrinoHandle(UniffiWithHandle, value)
-    }
+    override fun lift(value: Long): NeutrinoHandle = NeutrinoHandle(UniffiWithHandle, value)
 
-    override fun read(buf: ByteBuffer): NeutrinoHandle {
-        return lift(buf.getLong())
-    }
+    override fun read(buf: ByteBuffer): NeutrinoHandle = lift(buf.getLong())
 
     override fun allocationSize(value: NeutrinoHandle) = 8UL
 
-    override fun write(value: NeutrinoHandle, buf: ByteBuffer) {
+    override fun write(
+        value: NeutrinoHandle,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(lower(value))
     }
 }
-
 
 // This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
@@ -1795,15 +2073,16 @@ public object FfiConverterTypeNeutrinoHandle: FfiConverter<NeutrinoHandle, Long>
 // [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
 //
 
-
 /**
  * Receives events that may deserve a notification. Called on the server's
  * only runtime thread, so an implementation must return at once.
  */
 public interface NotificationListener {
-    
-    fun `onNotifiableEvent`(`roomId`: kotlin.String, `eventId`: kotlin.String)
-    
+    fun `onNotifiableEvent`(
+        `roomId`: kotlin.String,
+        `eventId`: kotlin.String,
+    )
+
     companion object
 }
 
@@ -1811,13 +2090,14 @@ public interface NotificationListener {
  * Receives events that may deserve a notification. Called on the server's
  * only runtime thread, so an implementation must return at once.
  */
-open class NotificationListenerImpl: Disposable, AutoCloseable, NotificationListener
-{
-
-    @Suppress("UNUSED_PARAMETER")
+open class NotificationListenerImpl :
+    Disposable,
+    AutoCloseable,
+    NotificationListener {
     /**
      * @suppress
      */
+    @Suppress("UNUSED_PARAMETER")
     constructor(withHandle: UniffiWithHandle, handle: Long) {
         this.handle = handle
         this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
@@ -1869,7 +2149,7 @@ open class NotificationListenerImpl: Disposable, AutoCloseable, NotificationList
             if (c == Long.MAX_VALUE) {
                 throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
             }
-        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        } while (!this.callCounter.compareAndSet(c, c + 1L))
         // Now we can safely do the method call without the handle being freed concurrently.
         try {
             return block(this.uniffiCloneHandle())
@@ -1883,11 +2163,13 @@ open class NotificationListenerImpl: Disposable, AutoCloseable, NotificationList
 
     // Use a static inner class instead of a closure so as not to accidentally
     // capture `this` as part of the cleanable's action.
-    private class UniffiCleanAction(private val handle: Long) : Runnable {
+    private class UniffiCleanAction(
+        private val handle: Long,
+    ) : Runnable {
         override fun run() {
             if (handle == 0.toLong()) {
                 // Fake object created with `NoHandle`, don't try to free.
-                return;
+                return
             }
             uniffiRustCall { status ->
                 UniffiLib.uniffi_neutrino_fn_free_notificationlistener(handle, status)
@@ -1900,74 +2182,70 @@ open class NotificationListenerImpl: Disposable, AutoCloseable, NotificationList
      */
     fun uniffiCloneHandle(): Long {
         if (handle == 0.toLong()) {
-            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+            throw InternalException("uniffiCloneHandle() called on NoHandle object")
         }
-        return uniffiRustCall() { status ->
+        return uniffiRustCall { status ->
             UniffiLib.uniffi_neutrino_fn_clone_notificationlistener(handle, status)
         }
     }
 
-    override fun `onNotifiableEvent`(`roomId`: kotlin.String, `eventId`: kotlin.String)
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_method_notificationlistener_on_notifiable_event(
-        it,
-        FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),_status)
-}
+    override fun `onNotifiableEvent`(
+        `roomId`: kotlin.String,
+        `eventId`: kotlin.String,
+    ) = callWithHandle {
+        uniffiRustCall { _status ->
+            UniffiLib.uniffi_neutrino_fn_method_notificationlistener_on_notifiable_event(
+                it,
+                FfiConverterString.lower(`roomId`),
+                FfiConverterString.lower(`eventId`),
+                _status,
+            )
+        }
     }
-    
-    
 
-    
-
-    
-
-
-    
-    
     /**
      * @suppress
      */
     companion object
-    
 }
-
-
 
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceNotificationListener {
-    internal object `onNotifiableEvent`: UniffiCallbackInterfaceNotificationListenerMethod0 {
-        override fun callback(`uniffiHandle`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+    internal object `onNotifiableEvent` : UniffiCallbackInterfaceNotificationListenerMethod0 {
+        override fun callback(
+            `uniffiHandle`: Long,
+            `roomId`: RustBuffer.ByValue,
+            `eventId`: RustBuffer.ByValue,
+            `uniffiOutReturn`: Pointer,
+            uniffiCallStatus: UniffiRustCallStatus,
+        ) {
             val uniffiObj = FfiConverterTypeNotificationListener.handleMap.get(uniffiHandle)
-            val makeCall = { ->
-                uniffiObj.`onNotifiableEvent`(
-                    FfiConverterString.lift(`roomId`),
-                    FfiConverterString.lift(`eventId`),
-                )
+            val makeCall = {  uniffiObj.`onNotifiableEvent`(
+                FfiConverterString.lift(`roomId`),
+                FfiConverterString.lift(`eventId`),
+            )
             }
             val writeReturn = { _: Unit -> Unit }
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
 
-    internal object uniffiFree: UniffiCallbackInterfaceFree {
+    internal object uniffiFree : UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
             FfiConverterTypeNotificationListener.handleMap.remove(handle)
         }
     }
 
-    internal object uniffiClone: UniffiCallbackInterfaceClone {
-        override fun callback(handle: Long): Long {
-            return FfiConverterTypeNotificationListener.handleMap.clone(handle)
-        }
+    internal object uniffiClone : UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long = FfiConverterTypeNotificationListener.handleMap.clone(handle)
     }
 
-    internal var vtable = UniffiVTableCallbackInterfaceNotificationListener.UniffiByValue(
-        uniffiFree,
-        uniffiClone,
-        `onNotifiableEvent`,
-    )
+    internal var vtable =
+        UniffiVTableCallbackInterfaceNotificationListener.UniffiByValue(
+            uniffiFree,
+            uniffiClone,
+            `onNotifiableEvent`,
+        )
 
     // Registers the foreign callback with the Rust side.
     // This method is generated for each callback interface.
@@ -1979,17 +2257,17 @@ internal object uniffiCallbackInterfaceNotificationListener {
 /**
  * @suppress
  */
-public object FfiConverterTypeNotificationListener: FfiConverter<NotificationListener, Long> {
+public object FfiConverterTypeNotificationListener : FfiConverter<NotificationListener, Long> {
     internal val handleMap = UniffiHandleMap<NotificationListener>()
 
     override fun lower(value: NotificationListener): Long {
         if (value is NotificationListenerImpl) {
-             // Rust-implemented object.  Clone the handle and return it
+            // Rust-implemented object.  Clone the handle and return it
             return value.uniffiCloneHandle()
-         } else {
+        } else {
             // Kotlin object, generate a new vtable handle and return that.
             return handleMap.insert(value)
-         }
+        }
     }
 
     override fun lift(value: Long): NotificationListener {
@@ -2003,18 +2281,17 @@ public object FfiConverterTypeNotificationListener: FfiConverter<NotificationLis
         }
     }
 
-    override fun read(buf: ByteBuffer): NotificationListener {
-        return lift(buf.getLong())
-    }
+    override fun read(buf: ByteBuffer): NotificationListener = lift(buf.getLong())
 
     override fun allocationSize(value: NotificationListener) = 8UL
 
-    override fun write(value: NotificationListener, buf: ByteBuffer) {
+    override fun write(
+        value: NotificationListener,
+        buf: ByteBuffer,
+    ) {
         buf.putLong(lower(value))
     }
 }
-
-
 
 /**
  * A peer the embedded server has discovered out of band (over the federation
@@ -2023,58 +2300,51 @@ public object FfiConverterTypeNotificationListener: FfiConverter<NotificationLis
  * `neutrino_ctl::DiscoveredPeer` plus its `server_name` key; the localpart is
  * omitted (the host builds user ids itself from `server_name`).
  */
-data class DiscoveredPeer (
+data class DiscoveredPeer(
     /**
      * The peer's `server_name` (its 64-char hex node id).
      */
-    var `serverName`: kotlin.String
-    , 
+    var `serverName`: kotlin.String,
     /**
      * The display name the peer advertised.
      */
-    var `displayName`: kotlin.String
-    , 
+    var `displayName`: kotlin.String,
     /**
      * Wall-clock milliseconds of the scan snapshot that last saw this peer.
      * Uniform across all peers in a snapshot (see `discovered_peers`).
      */
-    var `lastSeenMs`: kotlin.ULong
-    
-){
-    
-
-    
-
-    
+    var `lastSeenMs`: kotlin.ULong,
+) {
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeDiscoveredPeer: FfiConverterRustBuffer<DiscoveredPeer> {
-    override fun read(buf: ByteBuffer): DiscoveredPeer {
-        return DiscoveredPeer(
+public object FfiConverterTypeDiscoveredPeer : FfiConverterRustBuffer<DiscoveredPeer> {
+    override fun read(buf: ByteBuffer): DiscoveredPeer =
+        DiscoveredPeer(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterULong.read(buf),
         )
-    }
 
-    override fun allocationSize(value: DiscoveredPeer) = (
+    override fun allocationSize(value: DiscoveredPeer) =
+        (
             FfiConverterString.allocationSize(value.`serverName`) +
-            FfiConverterString.allocationSize(value.`displayName`) +
-            FfiConverterULong.allocationSize(value.`lastSeenMs`)
-    )
+                FfiConverterString.allocationSize(value.`displayName`) +
+                FfiConverterULong.allocationSize(value.`lastSeenMs`)
+        )
 
-    override fun write(value: DiscoveredPeer, buf: ByteBuffer) {
-            FfiConverterString.write(value.`serverName`, buf)
-            FfiConverterString.write(value.`displayName`, buf)
-            FfiConverterULong.write(value.`lastSeenMs`, buf)
+    override fun write(
+        value: DiscoveredPeer,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`serverName`, buf)
+        FfiConverterString.write(value.`displayName`, buf)
+        FfiConverterULong.write(value.`lastSeenMs`, buf)
     }
 }
-
-
 
 /**
  * FFI-facing server configuration. Mirrors `neutrino_ctl::Config` so EX
@@ -2083,11 +2353,9 @@ public object FfiConverterTypeDiscoveredPeer: FfiConverterRustBuffer<DiscoveredP
  * required unless marked with a `uniffi` default; the dev binary's defaults
  * live in `Config::default`/`from_env`.
  */
-data class NeutrinoConfig (
-    var `bindAddr`: kotlin.String
-    , 
-    var `localpart`: kotlin.String
-    , 
+data class NeutrinoConfig(
+    var `bindAddr`: kotlin.String,
+    var `localpart`: kotlin.String,
     /**
      * The homeserver's federation `server_name` — the domain in
      * `@localpart:server_name`. `None` (or an empty string) lets the server
@@ -2097,30 +2365,24 @@ data class NeutrinoConfig (
      * name: it is recorded on first start and every later start under a
      * different name is refused (see the server-name identity guard).
      */
-    var `serverName`: kotlin.String?
-    , 
+    var `serverName`: kotlin.String?,
     /**
      * Absolute path to a writable directory the host owns (e.g. Android's
      * `context.filesDir`). The DB is `<storage_dir>/neutrino.db`.
      */
-    var `storageDir`: kotlin.String
-    , 
-    var `outboundConcurrency`: kotlin.UInt
-    , 
+    var `storageDir`: kotlin.String,
+    var `outboundConcurrency`: kotlin.UInt,
     /**
      * Whether the network is trusted and hence whether we can drop signatures
      */
-    var `trustedNetwork`: kotlin.Boolean
-    , 
+    var `trustedNetwork`: kotlin.Boolean,
     /**
      * When set, runs the in-process `neutrino-lb` CoAP low-bandwidth sidecar.
      * This is the public federation port the ingress binds — peers'
-     * `server_name` resolves to `host(bind_addr):lb_federation_port`. The
-     * egress is an internal loopback port the server allocates. `None` = direct
-     * federation (no in-process sidecar).
+     * `server_name` resolves to `host(bind_addr):lb_federation_port`. `None` =
+     * direct federation (no in-process sidecar).
      */
-    var `lbFederationPort`: kotlin.UShort?
-    , 
+    var `lbFederationPort`: kotlin.UShort?,
     /**
      * Absolute path to a directory the server writes rotating `neutrino.*` log
      * files into, on top of logcat. Android's logcat is a small ring buffer
@@ -2129,8 +2391,7 @@ data class NeutrinoConfig (
      * log directory to keep a day of history that the report can upload. The
      * server creates the directory if missing. `None` = logcat only.
      */
-    var `logDir`: kotlin.String? = null 
-    , 
+    var `logDir`: kotlin.String? = null,
     /**
      * Whether `/sync` surfaces synthesised delivery receipts: an `m.read`
      * receipt for a remote user once that user's server has acknowledged the
@@ -2139,23 +2400,17 @@ data class NeutrinoConfig (
      * host (or the medium's own start wrapper) asks for it. Defaulted so
      * existing callers are unaffected.
      */
-    var `deliveryReceipts`: kotlin.Boolean = false 
-    
-){
-    
-
-    
-
-    
+    var `deliveryReceipts`: kotlin.Boolean = false,
+) {
     companion object
 }
 
 /**
  * @suppress
  */
-public object FfiConverterTypeNeutrinoConfig: FfiConverterRustBuffer<NeutrinoConfig> {
-    override fun read(buf: ByteBuffer): NeutrinoConfig {
-        return NeutrinoConfig(
+public object FfiConverterTypeNeutrinoConfig : FfiConverterRustBuffer<NeutrinoConfig> {
+    override fun read(buf: ByteBuffer): NeutrinoConfig =
+        NeutrinoConfig(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -2166,93 +2421,88 @@ public object FfiConverterTypeNeutrinoConfig: FfiConverterRustBuffer<NeutrinoCon
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
         )
-    }
 
-    override fun allocationSize(value: NeutrinoConfig) = (
+    override fun allocationSize(value: NeutrinoConfig) =
+        (
             FfiConverterString.allocationSize(value.`bindAddr`) +
-            FfiConverterString.allocationSize(value.`localpart`) +
-            FfiConverterOptionalString.allocationSize(value.`serverName`) +
-            FfiConverterString.allocationSize(value.`storageDir`) +
-            FfiConverterUInt.allocationSize(value.`outboundConcurrency`) +
-            FfiConverterBoolean.allocationSize(value.`trustedNetwork`) +
-            FfiConverterOptionalUShort.allocationSize(value.`lbFederationPort`) +
-            FfiConverterOptionalString.allocationSize(value.`logDir`) +
-            FfiConverterBoolean.allocationSize(value.`deliveryReceipts`)
-    )
+                FfiConverterString.allocationSize(value.`localpart`) +
+                FfiConverterOptionalString.allocationSize(value.`serverName`) +
+                FfiConverterString.allocationSize(value.`storageDir`) +
+                FfiConverterUInt.allocationSize(value.`outboundConcurrency`) +
+                FfiConverterBoolean.allocationSize(value.`trustedNetwork`) +
+                FfiConverterOptionalUShort.allocationSize(value.`lbFederationPort`) +
+                FfiConverterOptionalString.allocationSize(value.`logDir`) +
+                FfiConverterBoolean.allocationSize(value.`deliveryReceipts`)
+        )
 
-    override fun write(value: NeutrinoConfig, buf: ByteBuffer) {
-            FfiConverterString.write(value.`bindAddr`, buf)
-            FfiConverterString.write(value.`localpart`, buf)
-            FfiConverterOptionalString.write(value.`serverName`, buf)
-            FfiConverterString.write(value.`storageDir`, buf)
-            FfiConverterUInt.write(value.`outboundConcurrency`, buf)
-            FfiConverterBoolean.write(value.`trustedNetwork`, buf)
-            FfiConverterOptionalUShort.write(value.`lbFederationPort`, buf)
-            FfiConverterOptionalString.write(value.`logDir`, buf)
-            FfiConverterBoolean.write(value.`deliveryReceipts`, buf)
+    override fun write(
+        value: NeutrinoConfig,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`bindAddr`, buf)
+        FfiConverterString.write(value.`localpart`, buf)
+        FfiConverterOptionalString.write(value.`serverName`, buf)
+        FfiConverterString.write(value.`storageDir`, buf)
+        FfiConverterUInt.write(value.`outboundConcurrency`, buf)
+        FfiConverterBoolean.write(value.`trustedNetwork`, buf)
+        FfiConverterOptionalUShort.write(value.`lbFederationPort`, buf)
+        FfiConverterOptionalString.write(value.`logDir`, buf)
+        FfiConverterBoolean.write(value.`deliveryReceipts`, buf)
     }
 }
-
-
-
-
 
 /**
  * Failure arming a pcap capture (see `NeutrinoHandle::start_capture`).
  */
-sealed class CaptureException: kotlin.Exception() {
-    
+sealed class CaptureException : kotlin.Exception() {
     /**
      * The capture file could not be opened/created at the given path. Field is
      * named `reason` (not `message`) to avoid colliding with `Throwable.message`
      * in the generated Kotlin exception.
      */
     class Io(
-        
-        val `reason`: kotlin.String
-        ) : CaptureException() {
+        val `reason`: kotlin.String,
+    ) : CaptureException() {
         override val message
             get() = "reason=${ `reason` }"
     }
-    
-
-    
-
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<CaptureException> {
         override fun lift(error_buf: RustBuffer.ByValue): CaptureException = FfiConverterTypeCaptureError.lift(error_buf)
     }
-
-    
 }
 
 /**
  * @suppress
  */
 public object FfiConverterTypeCaptureError : FfiConverterRustBuffer<CaptureException> {
-    override fun read(buf: ByteBuffer): CaptureException {
-        
-
-        return when(buf.getInt()) {
-            1 -> CaptureException.Io(
-                FfiConverterString.read(buf),
+    override fun read(buf: ByteBuffer): CaptureException =
+        when (buf.getInt()) {
+            1 -> {
+                CaptureException.Io(
+                    FfiConverterString.read(buf),
                 )
-            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
-        }
-    }
+            }
 
-    override fun allocationSize(value: CaptureException): ULong {
-        return when(value) {
+            else -> {
+                throw RuntimeException("invalid error enum value, something is very wrong!!")
+            }
+        }
+
+    override fun allocationSize(value: CaptureException): ULong =
+        when (value) {
             is CaptureException.Io -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`reason`)
+                4UL +
+                    FfiConverterString.allocationSize(value.`reason`)
             )
         }
-    }
 
-    override fun write(value: CaptureException, buf: ByteBuffer) {
-        when(value) {
+    override fun write(
+        value: CaptureException,
+        buf: ByteBuffer,
+    ) {
+        when (value) {
             is CaptureException.Io -> {
                 buf.putInt(1)
                 FfiConverterString.write(value.`reason`, buf)
@@ -2260,10 +2510,7 @@ public object FfiConverterTypeCaptureError : FfiConverterRustBuffer<CaptureExcep
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
-
 }
-
-
 
 /**
  * FFI-facing control command. Mirrors `neutrino_ctl::Command` (re-exported
@@ -2271,45 +2518,102 @@ public object FfiConverterTypeCaptureError : FfiConverterRustBuffer<CaptureExcep
  * Kept here, not on the common `Command`, so UniFFI stays out of the common
  * crates — the same split as `NeutrinoConfig` / `Config`.
  */
+sealed class Command {
+    object Shutdown : Command()
 
-enum class Command {
-    
-    SHUTDOWN,
-    KICK_BACKOFF;
+    object KickBackoff : Command()
 
-    
-
+    data class ReplaceProfileField(
+        val `field`: kotlin.String,
+        val `values`: Map<kotlin.String, kotlin.String>,
+    ) : Command() {
+        companion object
+    }
 
     companion object
 }
 
-
 /**
  * @suppress
  */
-public object FfiConverterTypeCommand: FfiConverterRustBuffer<Command> {
-    override fun read(buf: ByteBuffer) = try {
-        Command.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
+public object FfiConverterTypeCommand : FfiConverterRustBuffer<Command> {
+    override fun read(buf: ByteBuffer): Command =
+        when (buf.getInt()) {
+            1 -> {
+                Command.Shutdown
+            }
 
-    override fun allocationSize(value: Command) = 4UL
+            2 -> {
+                Command.KickBackoff
+            }
 
-    override fun write(value: Command, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
+            3 -> {
+                Command.ReplaceProfileField(
+                    FfiConverterString.read(buf),
+                    FfiConverterMapStringString.read(buf),
+                )
+            }
+
+            else -> {
+                throw RuntimeException("invalid enum value, something is very wrong!!")
+            }
+        }
+
+    override fun allocationSize(value: Command) =
+        when (value) {
+            is Command.Shutdown -> {
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                (
+                    4UL
+                )
+            }
+
+            is Command.KickBackoff -> {
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                (
+                    4UL
+                )
+            }
+
+            is Command.ReplaceProfileField -> {
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                (
+                    4UL +
+                        FfiConverterString.allocationSize(value.`field`) +
+                        FfiConverterMapStringString.allocationSize(value.`values`)
+                )
+            }
+        }
+
+    override fun write(
+        value: Command,
+        buf: ByteBuffer,
+    ) {
+        when (value) {
+            is Command.Shutdown -> {
+                buf.putInt(1)
+                Unit
+            }
+
+            is Command.KickBackoff -> {
+                buf.putInt(2)
+                Unit
+            }
+
+            is Command.ReplaceProfileField -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`field`, buf)
+                FfiConverterMapStringString.write(value.`values`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
-
-
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?> {
+public object FfiConverterOptionalUShort : FfiConverterRustBuffer<kotlin.UShort?> {
     override fun read(buf: ByteBuffer): kotlin.UShort? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2325,7 +2629,10 @@ public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?>
         }
     }
 
-    override fun write(value: kotlin.UShort?, buf: ByteBuffer) {
+    override fun write(
+        value: kotlin.UShort?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2335,13 +2642,10 @@ public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?>
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+public object FfiConverterOptionalString : FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2357,7 +2661,10 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         }
     }
 
-    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+    override fun write(
+        value: kotlin.String?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2367,13 +2674,10 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterOptionalTypeNotificationListener: FfiConverterRustBuffer<NotificationListener?> {
+public object FfiConverterOptionalTypeNotificationListener : FfiConverterRustBuffer<NotificationListener?> {
     override fun read(buf: ByteBuffer): NotificationListener? {
         if (buf.get().toInt() == 0) {
             return null
@@ -2389,7 +2693,10 @@ public object FfiConverterOptionalTypeNotificationListener: FfiConverterRustBuff
         }
     }
 
-    override fun write(value: NotificationListener?, buf: ByteBuffer) {
+    override fun write(
+        value: NotificationListener?,
+        buf: ByteBuffer,
+    ) {
         if (value == null) {
             buf.put(0)
         } else {
@@ -2399,13 +2706,10 @@ public object FfiConverterOptionalTypeNotificationListener: FfiConverterRustBuff
     }
 }
 
-
-
-
 /**
  * @suppress
  */
-public object FfiConverterSequenceTypeDiscoveredPeer: FfiConverterRustBuffer<List<DiscoveredPeer>> {
+public object FfiConverterSequenceTypeDiscoveredPeer : FfiConverterRustBuffer<List<DiscoveredPeer>> {
     override fun read(buf: ByteBuffer): List<DiscoveredPeer> {
         val len = buf.getInt()
         return List<DiscoveredPeer>(len) {
@@ -2419,33 +2723,73 @@ public object FfiConverterSequenceTypeDiscoveredPeer: FfiConverterRustBuffer<Lis
         return sizeForLength + sizeForItems
     }
 
-    override fun write(value: List<DiscoveredPeer>, buf: ByteBuffer) {
+    override fun write(
+        value: List<DiscoveredPeer>,
+        buf: ByteBuffer,
+    ) {
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDiscoveredPeer.write(it, buf)
         }
     }
 }
-        /**
-         * Spawn an owned Tokio runtime and begin polling the server entrypoint with
-         * the supplied configuration. Returns a handle for pushing control commands
-         * (including `Shutdown`) into the running server. When the server stops
-         * (via `Shutdown` or channel close) the runtime is dropped on its OS thread:
-         * the executor stops and async tasks are cancelled at their next await point,
-         * but joining the blocking pool waits for any in-flight SQLite write to finish
-         * — those `spawn_blocking` closures are non-cancellable (`neutrino-store-sqlite`
-         * `WRITE_TIMEOUT` surfaces a hung write to its awaiter but does not stop the
-         * closure). Normal writes are sub-millisecond, so teardown is effectively
-         * immediate; only a runaway closure can delay this thread's exit.
-         */ fun `start`(`config`: NeutrinoConfig): NeutrinoHandle {
-            return FfiConverterTypeNeutrinoHandle.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_neutrino_fn_func_start(
-    
-        FfiConverterTypeNeutrinoConfig.lower(`config`),_status)
-}
-    )
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringString : FfiConverterRustBuffer<Map<kotlin.String, kotlin.String>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.String> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.String>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterString.read(buf)
+                this[k] = v
+            }
+        }
     }
-    
 
+    override fun allocationSize(value: Map<kotlin.String, kotlin.String>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren =
+            value
+                .map { (k, v) ->
+                    FfiConverterString.allocationSize(k) +
+                        FfiConverterString.allocationSize(v)
+                }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
 
+    override fun write(
+        value: Map<kotlin.String, kotlin.String>,
+        buf: ByteBuffer,
+    ) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterString.write(v, buf)
+        }
+    }
+}
+
+/**
+ * Spawn an owned Tokio runtime and begin polling the server entrypoint with
+ * the supplied configuration. Returns a handle for pushing control commands
+ * (including `Shutdown`) into the running server. When the server stops
+ * (via `Shutdown` or channel close) the runtime is dropped on its OS thread:
+ * the executor stops and async tasks are cancelled at their next await point,
+ * but joining the blocking pool waits for any in-flight SQLite write to finish
+ * — those `spawn_blocking` closures are non-cancellable (`neutrino-store-sqlite`
+ * `WRITE_TIMEOUT` surfaces a hung write to its awaiter but does not stop the
+ * closure). Normal writes are sub-millisecond, so teardown is effectively
+ * immediate; only a runaway closure can delay this thread's exit.
+ */
+fun `start`(`config`: NeutrinoConfig): NeutrinoHandle =
+    FfiConverterTypeNeutrinoHandle.lift(
+        uniffiRustCall { _status ->
+            UniffiLib.uniffi_neutrino_fn_func_start(FfiConverterTypeNeutrinoConfig.lower(`config`), _status)
+        },
+    )
