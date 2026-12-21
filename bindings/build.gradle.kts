@@ -54,7 +54,6 @@ base {
     archivesName.set("neutrino")
 }
 
-
 publishing {
     publications {
         create<MavenPublication>("release") {
